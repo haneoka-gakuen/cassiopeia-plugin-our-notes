@@ -2281,7 +2281,7 @@ function simpleParticle(
 ): Effect001ParticleSystemAssetRef {
   const rendererPivot =
     options.rendererPivot ?? (options.renderer === "wallMesh" ? ([0, -0.21, -0.5] as const) : undefined);
-  const rendererMaxParticleSize = options.rendererMaxParticleSize ?? (texture === "star" ? 0.5 : 1);
+  const rendererMaxParticleSize = options.rendererMaxParticleSize ?? (texture === "star" || texture === "circleIcon" ? 0.5 : 1);
   const object = objectOrdinal(file);
   const circleTransform = SIMPLE_CIRCLE_TRANSFORMS[`${prefab}/${file}`];
   const metadataUrl = simpleObject(prefab, object.type, object.ordinal);
