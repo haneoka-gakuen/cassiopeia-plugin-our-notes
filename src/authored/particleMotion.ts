@@ -230,8 +230,9 @@ export class NativeParticleMotionClock {
     }
   }
 
-  endFrame(): void {
-    while (this.head < this.frames.length && this.frames[this.head]!.to < this.frontier - this.maximumLifetime)
+  endFrame(maximumAnimatedLifetime = 0): void {
+    const expireBefore = this.frontier - Math.max(this.maximumLifetime, maximumAnimatedLifetime);
+    while (this.head < this.frames.length && this.frames[this.head]!.to < expireBefore)
       this.head++;
     if (this.head > 64 && this.head * 2 > this.frames.length) {
       this.frames.splice(0, this.head);
