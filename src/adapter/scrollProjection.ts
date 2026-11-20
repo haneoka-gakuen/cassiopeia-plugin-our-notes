@@ -31,7 +31,7 @@ interface NotePartition { clock: NativeScrollClock; speed?: number; notes: { not
 interface ProjectionPolicy {
   kind(note: ChartNote): RenderNoteKind;
   direction(note: ChartNote, mirror: boolean): RenderDirection;
-  hiddenStart(note: ChartNote): boolean;
+  visible(note: ChartNote): boolean;
   guideAlpha(timeMs: number, endTimeMs: number): number;
   viewTime(speed: number, curve: number): number;
 }
@@ -109,7 +109,7 @@ export class NativeScrollProjection {
     this.lineSpeeds = new Map(profiles.lines.map(entry => [entry.nativeLineId, entry.noteSpeed]));
     const partitions = new Map<NativeScrollClock, Map<number | undefined, NotePartition>>(), pairs = new Map<number, ChartNote[]>();
     for (const note of chart.notes) {
-      if (!note.visible || policy.hiddenStart(note)) continue;
+      if (!policy.visible(note)) continue;
       const clock = this.noteClocks.get(note.id)!, speed = this.speeds.get(note.id);
       let speeds = partitions.get(clock); if (!speeds) partitions.set(clock, speeds = new Map());
       let partition = speeds.get(speed); if (!partition) { partition = { clock, speed, notes: [] }; speeds.set(speed, partition); this.partitions.push(partition); }

@@ -475,18 +475,18 @@ function renderKind(note: ChartNote): RenderNoteKind {
           ? "flick-right"
           : "flick";
     case NoteOperateType.SlideBegin:
-    case NoteOperateType.SlideBeginTrace:
     case NoteOperateType.HiddenSlideBegin:
       return "slide-start";
     case NoteOperateType.SlideEnd:
-    case NoteOperateType.SlideEndTrace:
     case NoteOperateType.HiddenSlideEnd:
       return "slide-end";
     case NoteOperateType.SlideConnection:
-    case NoteOperateType.SlideConnectionTrace:
     case NoteOperateType.Combo:
       return "slide-node";
     case NoteOperateType.Trace:
+    case NoteOperateType.SlideBeginTrace:
+    case NoteOperateType.SlideEndTrace:
+    case NoteOperateType.SlideConnectionTrace:
     case NoteOperateType.GuideBeginTrace:
     case NoteOperateType.GuideEndTrace:
       return "trace";
@@ -504,13 +504,23 @@ function renderDirection(note: ChartNote, mirror: boolean): RenderDirection {
   return renderKind(note) === "flick" ? "up" : "none";
 }
 
-function isGuideStart(note: ChartNote): boolean {
-  return (
-    note.operateType === NoteOperateType.GuideBegin ||
-    note.operateType === NoteOperateType.GuideBeginNormal ||
-    note.operateType === NoteOperateType.GuideBeginFlick ||
-    note.operateType === NoteOperateType.GuideBeginTrace
-  );
+/** LiveNoteViewUtility: plain guide anchors and hidden operations have no sprite. */
+function hasVisibleNoteSprite(note: ChartNote): boolean {
+  if (!note.visible) return false;
+  switch (note.operateType) {
+    case NoteOperateType.None:
+    case NoteOperateType.HiddenSlideBegin:
+    case NoteOperateType.HiddenSlideEnd:
+    case NoteOperateType.GuideBegin:
+    case NoteOperateType.GuideEnd:
+    case NoteOperateType.Combo:
+    case NoteOperateType.ComboSkip:
+    case NoteOperateType.Hidden:
+    case NoteOperateType.InvalidHidden:
+      return false;
+    default:
+      return true;
+  }
 }
 
 function judgementName(value: NoteSimulateJudgement): RenderJudgement | undefined {
@@ -800,7 +810,7 @@ export class RenderFrameBuilder {
       chart.notes.map((note) => [note.id, { ...note, timeMs: this.visualTimeMap.toScaledTimeMs(note.timeMs) }]),
     );
     this.renderableNotes = [...visualNoteById.values()]
-      .filter((note) => note.visible && !isGuideStart(note))
+      .filter(hasVisibleNoteSprite)
       .sort((left, right) => left.timeMs - right.timeMs || left.id - right.id);
     const simultaneousCandidates = this.renderableNotes.filter((note) => isPairNoteOperateType(note.operateType));
     const simultaneousLines: PreparedSimultaneousLine[] = [];
@@ -927,7 +937,7 @@ export class RenderFrameBuilder {
     if (!profiles?.scroll) return;
     try {
       return new NativeScrollProjection(this.chart, profiles, {
-        kind: renderKind, direction: renderDirection, hiddenStart: isGuideStart,
+        kind: renderKind, direction: renderDirection, visible: hasVisibleNoteSprite,
         guideAlpha: nativeGuideEndAlpha, viewTime: noteViewTimeSeconds,
       });
     } catch (error) {
