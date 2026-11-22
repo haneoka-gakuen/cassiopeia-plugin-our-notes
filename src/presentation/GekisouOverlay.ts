@@ -134,6 +134,7 @@ export class OurNotesGekisouOverlayProjector implements OurNotesGekisouPresentat
         }),
       );
     if (frame.just.visible) output.push(...this.drawRole(`${prefix}Just`, viewport, { count: frame.just.count }));
+    if (frame.combo.visible) output.push(...this.drawRole(`${prefix}Combo`, viewport, { count: frame.combo.count }));
     return output;
   }
 
@@ -234,7 +235,7 @@ export class OurNotesGekisouOverlayProjector implements OurNotesGekisouPresentat
       if (sprite !== undefined) spriteOverrides.set(countdownBinding.missionVisual, sprite);
     }
     if (input.count !== undefined) {
-      const binding = source.bindings[name as "canvasJust" | "worldJust"];
+      const binding = source.bindings[name as "canvasJust" | "worldJust" | "canvasCombo" | "worldCombo"];
       const numeric = source.numeric[binding.count]!;
       const digits = Math.max(0, Math.trunc(input.count)).toString().slice(-numeric.units.length);
       for (let i = 0; i < numeric.units.length; i++) {

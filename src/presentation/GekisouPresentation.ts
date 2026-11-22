@@ -1,3 +1,4 @@
+import { NoteSimulateJudgement } from "@haneoka/cassiopeia";
 import type { OurNotesGekisouMission, OurNotesGekisouRange } from "./Gekisou.js";
 import type { RenderOverlaySprite } from "../render/types.js";
 
@@ -41,6 +42,7 @@ export interface OurNotesGekisouPresentationFrame {
   readonly observedTimeMs: number;
   readonly countdown: OurNotesGekisouCountdownPresentation;
   readonly just: OurNotesGekisouJustPresentation;
+  readonly combo: { readonly visible: boolean; readonly count: number };
 }
 
 export interface OurNotesGekisouProjectionContext {
@@ -60,12 +62,13 @@ export interface OurNotesGekisouPresentationProjector {
   ): readonly RenderOverlaySprite[];
 }
 
-interface JustEvent {
-  readonly noteId: number;
+interface MissionEvent {
   readonly judgedAtMs: number;
+  judgement: number;
+  combo: number;
 }
 
-function upperBound(events: readonly JustEvent[], timeMs: number): number {
+function upperBound(events: readonly MissionEvent[], timeMs: number): number {
   let low = 0;
   let high = events.length;
   while (low < high) {
@@ -76,10 +79,20 @@ function upperBound(events: readonly JustEvent[], timeMs: number): number {
   return low;
 }
 
+function updateCombos(events: MissionEvent[], start: number): void {
+  let combo = events[start - 1]?.combo ?? 0;
+  for (let i = start; i < events.length; i++) {
+    const event = events[i]!;
+    // GekisouController.RecalculateBonusDependentCounts accepts GOOD through JUST.
+    combo = event.judgement >= NoteSimulateJudgement.Good ? combo + 1 : 0;
+    event.combo = combo;
+  }
+}
+
 /** Range-local results use canonical note membership and actual judgement timestamps. */
 export class OurNotesGekisouPresentation {
-  private readonly events: JustEvent[][];
-  private readonly counted = new Map<number, { range: number; event: JustEvent }>();
+  private readonly events: MissionEvent[][];
+  private readonly counted = new Map<number, { range: number; event: MissionEvent }>();
 
   constructor(
     readonly ranges: readonly OurNotesGekisouRange[],
@@ -89,27 +102,34 @@ export class OurNotesGekisouPresentation {
   }
 
   record(result: OurNotesGekisouPresentationJudgement): void {
-    const old = this.counted.get(result.noteId);
-    if (old) {
-      if (
-        result.judgement === 6 &&
-        old.event.judgedAtMs === result.judgedAtMs &&
-        this.ranges[old.range]!.startTimeMs <= result.noteTimeMs &&
-        result.noteTimeMs <= this.ranges[old.range]!.endTimeMs
-      )
-        return;
-      const events = this.events[old.range]!;
-      events.splice(events.indexOf(old.event), 1);
-      this.counted.delete(result.noteId);
-    }
-    if (result.judgement !== 6) return;
     const rangeIndex = this.ranges.findIndex(
       (range) => range.startTimeMs <= result.noteTimeMs && result.noteTimeMs <= range.endTimeMs,
     );
-    if (rangeIndex < 0 || this.ranges[rangeIndex]!.mission !== 3) return;
-    const event = { noteId: result.noteId, judgedAtMs: result.judgedAtMs };
+    const mission = this.ranges[rangeIndex]?.mission;
+    const counts =
+      (mission === 3 && result.judgement === NoteSimulateJudgement.Just) ||
+      (mission === 1 && result.judgement >= NoteSimulateJudgement.Miss && result.judgement <= NoteSimulateJudgement.Just);
+    const old = this.counted.get(result.noteId);
+    if (old) {
+      const events = this.events[old.range]!;
+      if (counts && old.range === rangeIndex && old.event.judgedAtMs === result.judgedAtMs) {
+        if (old.event.judgement !== result.judgement) {
+          old.event.judgement = result.judgement;
+          if (mission === 1) updateCombos(events, events.indexOf(old.event));
+        }
+        return;
+      }
+      const index = events.indexOf(old.event);
+      events.splice(index, 1);
+      if (this.ranges[old.range]!.mission === 1) updateCombos(events, index);
+      this.counted.delete(result.noteId);
+    }
+    if (!counts) return;
+    const event = { judgedAtMs: result.judgedAtMs, judgement: result.judgement, combo: 0 };
     const events = this.events[rangeIndex]!;
-    events.splice(upperBound(events, result.judgedAtMs), 0, event);
+    const index = upperBound(events, result.judgedAtMs);
+    events.splice(index, 0, event);
+    if (mission === 1) updateCombos(events, index);
     this.counted.set(result.noteId, { range: rangeIndex, event });
   }
 
@@ -138,7 +158,8 @@ export class OurNotesGekisouPresentation {
     }
     const range = this.ranges[rangeIndex];
     const events = this.events[rangeIndex];
-    const count = events ? upperBound(events, observedTimeMs) : 0;
+    const eventCount = events ? upperBound(events, observedTimeMs) : 0;
+    const count = range?.mission === 3 ? eventCount : 0;
     const lastJudgedAtMs = count ? events![count - 1]!.judgedAtMs : null;
     let lastAddedCount = 0;
     for (let index = count - 1; index >= 0 && events![index]!.judgedAtMs === lastJudgedAtMs; index--) lastAddedCount++;
@@ -152,6 +173,10 @@ export class OurNotesGekisouPresentation {
         count,
         lastJudgedAtMs,
         lastAddedCount,
+      },
+      combo: {
+        visible: range?.mission === 1 && observedTimeMs < range.endTimeMs,
+        count: events?.[eventCount - 1]?.combo ?? 0,
       },
     };
   }
