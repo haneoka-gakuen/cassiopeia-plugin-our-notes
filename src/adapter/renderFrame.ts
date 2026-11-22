@@ -796,13 +796,13 @@ export class RenderFrameBuilder {
   ) {
     this.visualProfiles = resolveVisualProfiles(chart, options.visualProfiles);
     this.gekisou = options.gekisou;
+    this.particleSeedEntropy =
+      options.particleSeed === undefined ? automaticParticleSeedEntropy() : mixParticleSeed(options.particleSeed);
     this.gekisouPresentation = this.gekisou
-      ? new OurNotesGekisouPresentation(this.gekisou.ranges)
+      ? new OurNotesGekisouPresentation(this.gekisou.ranges, undefined, this.particleSeedEntropy)
       : undefined;
     this.configureGekisouPresentation(options.gekisouPresentation);
     this.noteEffectSkin = options.noteEffectSkin ?? "effect001";
-    this.particleSeedEntropy =
-      options.particleSeed === undefined ? automaticParticleSeedEntropy() : mixParticleSeed(options.particleSeed);
     this.visualTimeMap = new VisualTimeMap(options.visualProfiles?.scroll ? [] : chart.timeScaleChanges);
     this.scrollProjection = this.createScrollProjection(options.visualProfiles);
     const sourceNoteById = new Map(chart.notes.map((note) => [note.id, note]));
@@ -1053,6 +1053,7 @@ export class RenderFrameBuilder {
       noteTimeMs: event.note.timeMs,
       judgedAtMs: event.judgedAtMs,
       judgement: event.judgement,
+      operateType: event.note.operateType,
     });
     // Compact outside the rAF build path. copyWithin retains the backing
     // storage and avoids the allocation/copy churn of per-frame splice.
@@ -1190,7 +1191,7 @@ export class RenderFrameBuilder {
     if (history) {
       for (const event of history) if (event.judgedAtMs <= timeMs) tracker.record({
         noteId: event.note.id, noteTimeMs: event.note.timeMs,
-        judgedAtMs: event.judgedAtMs, judgement: event.judgement,
+        judgedAtMs: event.judgedAtMs, judgement: event.judgement, operateType: event.note.operateType,
       });
       return;
     }
@@ -1220,6 +1221,7 @@ export class RenderFrameBuilder {
         noteTimeMs: note.timeMs,
         judgedAtMs,
         judgement: plan.autoJudgement(note, { observedTimeMs: judgedAtMs, feverState, feverSection }),
+        operateType: note.operateType,
       });
     }
   }

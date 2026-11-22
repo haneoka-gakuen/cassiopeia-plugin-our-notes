@@ -1,12 +1,14 @@
 import { NoteSimulateJudgement } from "@haneoka/cassiopeia";
 import type { OurNotesGekisouMission, OurNotesGekisouRange } from "./Gekisou.js";
 import type { RenderOverlaySprite } from "../render/types.js";
+import { advanceGekisouLuck, newGekisouLuck, type OurNotesGekisouLuckPresentation } from "./GekisouLuck.js";
 
 export interface OurNotesGekisouPresentationJudgement {
   readonly noteId: number;
   readonly noteTimeMs: number;
   readonly judgedAtMs: number;
   readonly judgement: number;
+  readonly operateType?: number;
 }
 
 /** LiveSettingCreator supplies 500 ms plus the maximum of every MasterLiveJudgementTiming row. */
@@ -43,6 +45,7 @@ export interface OurNotesGekisouPresentationFrame {
   readonly countdown: OurNotesGekisouCountdownPresentation;
   readonly just: OurNotesGekisouJustPresentation;
   readonly combo: { readonly visible: boolean; readonly count: number };
+  readonly luck: OurNotesGekisouLuckPresentation | null;
 }
 
 export interface OurNotesGekisouProjectionContext {
@@ -65,7 +68,9 @@ export interface OurNotesGekisouPresentationProjector {
 interface MissionEvent {
   readonly judgedAtMs: number;
   judgement: number;
+  operateType: number;
   combo: number;
+  luck?: ReturnType<typeof newGekisouLuck>;
 }
 
 function upperBound(events: readonly MissionEvent[], timeMs: number): number {
@@ -97,6 +102,7 @@ export class OurNotesGekisouPresentation {
   constructor(
     readonly ranges: readonly OurNotesGekisouRange[],
     public timing: OurNotesGekisouPresentationTiming = OUR_NOTES_GEKISOU_PRESENTATION_TIMING,
+    private readonly luckSeed = 1,
   ) {
     this.events = ranges.map(() => []);
   }
@@ -106,30 +112,34 @@ export class OurNotesGekisouPresentation {
       (range) => range.startTimeMs <= result.noteTimeMs && result.noteTimeMs <= range.endTimeMs,
     );
     const mission = this.ranges[rangeIndex]?.mission;
+    const operateType = result.operateType ?? 0;
     const counts =
       (mission === 3 && result.judgement === NoteSimulateJudgement.Just) ||
-      (mission === 1 && result.judgement >= NoteSimulateJudgement.Miss && result.judgement <= NoteSimulateJudgement.Just);
+      ((mission === 1 || mission === 2) &&
+        result.judgement >= NoteSimulateJudgement.Miss &&
+        result.judgement <= NoteSimulateJudgement.Just);
     const old = this.counted.get(result.noteId);
     if (old) {
       const events = this.events[old.range]!;
       if (counts && old.range === rangeIndex && old.event.judgedAtMs === result.judgedAtMs) {
-        if (old.event.judgement !== result.judgement) {
+        if (old.event.judgement !== result.judgement || old.event.operateType !== operateType) {
           old.event.judgement = result.judgement;
-          if (mission === 1) updateCombos(events, events.indexOf(old.event));
+          old.event.operateType = operateType;
+          this.updateRange(old.range, events.indexOf(old.event));
         }
         return;
       }
       const index = events.indexOf(old.event);
       events.splice(index, 1);
-      if (this.ranges[old.range]!.mission === 1) updateCombos(events, index);
+      this.updateRange(old.range, index);
       this.counted.delete(result.noteId);
     }
     if (!counts) return;
-    const event = { judgedAtMs: result.judgedAtMs, judgement: result.judgement, combo: 0 };
+    const event = { judgedAtMs: result.judgedAtMs, judgement: result.judgement, operateType, combo: 0 };
     const events = this.events[rangeIndex]!;
     const index = upperBound(events, result.judgedAtMs);
     events.splice(index, 0, event);
-    if (mission === 1) updateCombos(events, index);
+    this.updateRange(rangeIndex, index);
     this.counted.set(result.noteId, { range: rangeIndex, event });
   }
 
@@ -137,6 +147,23 @@ export class OurNotesGekisouPresentation {
     this.counted.clear();
     for (const events of this.events) events.length = 0;
     for (const result of results) this.record(result);
+  }
+
+  private updateRange(index: number, start: number): void {
+    const events = this.events[index]!;
+    const range = this.ranges[index]!;
+    if (range.mission === 1) {
+      updateCombos(events, start);
+    } else if (range.mission === 2) {
+      let luck = events[start - 1]?.luck ?? newGekisouLuck(this.luckSeed ^ Math.imul(index + 1, 0x9e3779b9));
+      for (let i = start; i < events.length; i++) {
+        const event = events[i]!;
+        if (event.judgedAtMs <= range.endTimeMs) {
+          luck = advanceGekisouLuck(luck, event.operateType, event.judgement, event.judgedAtMs);
+        }
+        event.luck = luck;
+      }
+    }
   }
 
   sample(
@@ -178,6 +205,10 @@ export class OurNotesGekisouPresentation {
         visible: range?.mission === 1 && observedTimeMs < range.endTimeMs,
         count: events?.[eventCount - 1]?.combo ?? 0,
       },
+      luck:
+        range?.mission === 2 && observedTimeMs < range.endTimeMs
+          ? (events?.[eventCount - 1]?.luck ?? newGekisouLuck(this.luckSeed))
+          : null,
     };
   }
 

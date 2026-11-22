@@ -1,6 +1,7 @@
 import { multiply, trs, eulerZxy, identity, type Vec3, type Quaternion } from "../authored/sourceTransform.js";
 import source from "../assets/gekisou-lane-hud-profile.json";
 import type { RenderOverlaySprite, RenderOverlayTexture } from "../render/types.js";
+import type { OurNotesGekisouLuckPresentation } from "./GekisouLuck.js";
 import type {
   OurNotesGekisouPresentationFrame,
   OurNotesGekisouProjectionContext,
@@ -11,6 +12,7 @@ type Profile = typeof source;
 
 type Node = Profile["nodes"][number];
 type Curve = Profile["clips"][number]["curves"][number];
+type Animator = Profile["animators"][number];
 type Pose = {
   position: Vec3;
   rotation: Quaternion;
@@ -92,10 +94,16 @@ export class OurNotesGekisouOverlayProjector implements OurNotesGekisouPresentat
   private readonly groups = new Map(source.canvasGroups.map((v) => [v.node, v]));
 
   readonly textureManifest = source.textures;
+  private readonly luckTextureKeys = new Set(source.luckTextureKeys);
 
-  textures(resolve: (path: string) => string): Record<string, RenderOverlayTexture> {
+  textures(
+    resolve: (path: string) => string,
+    selection: "base" | "luck" = "base",
+  ): Record<string, RenderOverlayTexture> {
     return Object.fromEntries(
-      source.textures.map((v) => [v.key, { url: resolve(v.path), origin: "top-left" as const }]),
+      source.textures
+        .filter((value) => (selection === "luck") === this.luckTextureKeys.has(value.key))
+        .map((value) => [value.key, { url: resolve(value.path), origin: "top-left" as const }]),
     );
   }
 
@@ -135,13 +143,27 @@ export class OurNotesGekisouOverlayProjector implements OurNotesGekisouPresentat
       );
     if (frame.just.visible) output.push(...this.drawRole(`${prefix}Just`, viewport, { count: frame.just.count }));
     if (frame.combo.visible) output.push(...this.drawRole(`${prefix}Combo`, viewport, { count: frame.combo.count }));
+    if (frame.luck) {
+      output.push(
+        ...this.drawRole(`${prefix}Luck`, viewport, {
+          luck: frame.luck,
+          seconds: frame.luck.draw ? (frame.observedTimeMs - frame.luck.draw.timeMs) / 1000 : 0,
+        }),
+      );
+    }
     return output;
   }
 
   private drawRole(
     name: string,
     viewport: OurNotesGekisouOverlayViewport,
-    input: { mission?: number; state?: string; seconds?: number; count?: number },
+    input: {
+      mission?: number;
+      state?: string;
+      seconds?: number;
+      count?: number;
+      luck?: OurNotesGekisouLuckPresentation;
+    },
   ): RenderOverlaySprite[] {
     const role = source.roles[name as keyof typeof source.roles];
     if (role === undefined) return [];
@@ -178,14 +200,16 @@ export class OurNotesGekisouOverlayProjector implements OurNotesGekisouPresentat
       pose(index).active = true;
     const displayScale = viewport.displayScale ?? 1;
     pose(role).scale = { x: displayScale, y: displayScale, z: displayScale };
-    if (input.state) {
-      const animator = source.animators.find((v) => this.under(v.node, role));
-      const controller = animator ? this.controllerByKey.get(animator.controllerKey!) : undefined;
-      const state = controller?.states.find((v) => v.name === input.state);
+    const animate = (animator: Animator | undefined, stateName: string | undefined, elapsed: number, popup = false) => {
+      const controller = animator?.controllerKey ? this.controllerByKey.get(animator.controllerKey) : undefined;
+      const state =
+        stateName === undefined ? controller?.states[0] : controller?.states.find((v) => v.name === stateName);
       const clip = state?.clips[0] ? this.clipByKey.get(state.clips[0]) : undefined;
-      if (!animator || !state || !clip) throw new Error(`gekisou-overlay-state:${name}:${input.state}`);
+      if (!animator || !state || !clip) throw new Error(`gekisou-overlay-state:${name}:${stateName ?? "default"}`);
       const targets = new Map(animator.pathNodes.map(([hash, node]) => [hash!, node!] as const));
-      const seconds = Math.max(0, (input.seconds ?? 0) * state.speed + state.cycleOffset * clip.settings.m_StopTime);
+      const seconds = Math.max(0, elapsed * state.speed + state.cycleOffset * clip.settings.m_StopTime);
+      if (popup && seconds >= clip.settings.m_StopTime) return;
+      if (popup) pose(animator.node).active = true;
       const time =
         state.loop && clip.settings.m_StopTime > 0
           ? seconds % clip.settings.m_StopTime
@@ -227,6 +251,38 @@ export class OurNotesGekisouOverlayProjector implements OurNotesGekisouPresentat
             );
           }
         }
+      }
+    };
+    if (input.state)
+      animate(
+        source.animators.find((value) => this.under(value.node, role)),
+        input.state,
+        input.seconds ?? 0,
+      );
+
+    let gaugeNode: number | undefined;
+    let gaugeFraction = 1;
+    if (input.luck) {
+      const binding = screen ? source.bindings.canvasLuck : source.bindings.worldLuck;
+      gaugeFraction = Math.max(0, Math.min(1, input.luck.gauge / input.luck.gaugeMax));
+      gaugeNode = input.luck.rush ? binding.rushGauge : binding.gauge;
+      pose(binding.gauge).active = !input.luck.rush && gaugeFraction > 0;
+      pose(binding.rushGauge).active = input.luck.rush && gaugeFraction > 0;
+      pose(binding.normalLabel).active = !input.luck.rush;
+      pose(binding.rushLabel).active = input.luck.rush;
+      if (screen && !input.luck.rush) {
+        const value = pose(binding.gauge);
+        if (value.rect) value.rect.m_AnchorMax = { ...value.rect.m_AnchorMax, x: gaugeFraction };
+      }
+      for (const node of binding.popups) pose(node).active = false;
+      if (input.luck.draw) {
+        const node = binding.popups[input.luck.draw.result];
+        animate(
+          source.animators.find((value) => value.node === node),
+          undefined,
+          input.seconds ?? 0,
+          true,
+        );
       }
     }
     const countdownBinding = source.bindings[name as "canvasCountdown" | "worldCountdown"];
@@ -351,8 +407,10 @@ export class OurNotesGekisouOverlayProjector implements OurNotesGekisouPresentat
       if (!visible || opacity <= 0) continue;
       const spriteIndex = spriteOverrides.get(visualIndex) ?? visual.sprite;
       if (spriteIndex === null) continue;
-      const sprite = source.sprites[spriteIndex]!,
-        world = matrix(visual.node);
+      const sprite = source.sprites[spriteIndex]!;
+      if (visual.node === gaugeNode && !screen)
+        pose(visual.node).position.x += (visual.size?.x ?? 0) * gaugeFraction * sprite.pivot.x;
+      const world = matrix(visual.node);
       const transform = screen ? world : multiply(viewport.worldToClip, world);
       const rect = sizes.get(visual.node);
       let imageWidth = rect?.x ?? 0,
@@ -366,17 +424,24 @@ export class OurNotesGekisouOverlayProjector implements OurNotesGekisouPresentat
       const bottom = rect
         ? -rect.pivotY * imageHeight + (imageHeight * sprite.textureRectOffset.y) / sprite.rect.height
         : 0;
-      const right = left + (imageWidth * sprite.textureLogicalSize[0]!) / sprite.rect.width;
+      const fill = screen && visual.node === gaugeNode && visual.drawMode === 3 ? gaugeFraction : 1;
+      const right = left + (imageWidth * sprite.textureLogicalSize[0]! * fill) / sprite.rect.width;
       const top = bottom + (imageHeight * sprite.textureLogicalSize[1]!) / sprite.rect.height;
       let mesh =
         visual.kind === "canvasImage" && rect
           ? {
-              vertices: [left, bottom, 0, 0, 0, right, bottom, 0, 1, 0, right, top, 0, 1, 1, left, top, 0, 0, 1],
+              vertices: [left, bottom, 0, 0, 0, right, bottom, 0, fill, 0, right, top, 0, fill, 1, left, top, 0, 0, 1],
               indices: [0, 1, 2, 0, 2, 3],
             }
           : sprite.mesh;
       if (visual.drawMode === 1) {
-        const width = screen && rect ? rect.x : visual.size?.x;
+        const sourceWidth = visual.size?.x;
+        const width =
+          screen && rect
+            ? rect.x
+            : sourceWidth === undefined
+              ? undefined
+              : sourceWidth * (visual.node === gaugeNode ? gaugeFraction : 1);
         const height = screen && rect ? rect.y : visual.size?.y;
         if (width === undefined || height === undefined) throw new Error(`gekisou-overlay-slice-size:${visualIndex}`);
         mesh = sliced(
