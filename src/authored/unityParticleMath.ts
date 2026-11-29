@@ -312,34 +312,44 @@ export function quantizeParticleColor(color: NativeColor): void {
   color.a = Math.round(clamp(color.a) * 255) / 255;
 }
 
-function gradientChannel(
+function applyGradientKeys(
   gradient: NativeRecord,
   time: number,
-  component: "r" | "g" | "b" | "a",
   alphaTiming: boolean,
-): number {
+  target: NativeColor,
+): void {
   const count = Math.max(
     0,
     Math.min(8, Math.round(finite(gradient[alphaTiming ? "m_NumAlphaKeys" : "m_NumColorKeys"]))),
   );
-  if (count === 0) return 1;
-  let leftIndex = 0;
-  let leftTime = finite(gradient[`${alphaTiming ? "atime" : "ctime"}0`]) / 65535;
-  let leftColor = record(gradient.key0);
-  if (time <= leftTime) return finite(leftColor?.[component], 1);
-  for (let index = 1; index < count; index += 1) {
-    const rightTime = finite(gradient[`${alphaTiming ? "atime" : "ctime"}${index}`]) / 65535;
-    const rightColor = record(gradient[`key${index}`]);
-    if (time <= rightTime) {
-      const progress =
-        finite(gradient.m_Mode) === 1 ? 0 : (time - leftTime) / Math.max(Number.EPSILON, rightTime - leftTime);
-      return lerp(finite(leftColor?.[component], 1), finite(rightColor?.[component], 1), progress);
+  const timeKey = alphaTiming ? "atime" : "ctime";
+  let leftColor: NativeRecord | undefined;
+  let rightColor: NativeRecord | undefined;
+  let progress = 0;
+  if (count > 0) {
+    let leftTime = finite(gradient[`${timeKey}0`]) / 65535;
+    leftColor = record(gradient.key0);
+    if (!(time <= leftTime)) {
+      for (let index = 1; index < count; index += 1) {
+        const rightTime = finite(gradient[`${timeKey}${index}`]) / 65535;
+        const color = record(gradient[`key${index}`]);
+        if (time <= rightTime) {
+          rightColor = color;
+          progress = finite(gradient.m_Mode) === 1 ? 0 : (time - leftTime) / Math.max(Number.EPSILON, rightTime - leftTime);
+          break;
+        }
+        leftTime = rightTime;
+        leftColor = color;
+      }
     }
-    leftIndex = index;
-    leftTime = rightTime;
-    leftColor = rightColor;
   }
-  return finite(record(gradient[`key${leftIndex}`])?.[component], 1);
+  if (alphaTiming) {
+    target.a = lerp(finite(leftColor?.a, 1), finite(rightColor?.a, 1), progress);
+  } else {
+    target.r = lerp(finite(leftColor?.r, 1), finite(rightColor?.r, 1), progress);
+    target.g = lerp(finite(leftColor?.g, 1), finite(rightColor?.g, 1), progress);
+    target.b = lerp(finite(leftColor?.b, 1), finite(rightColor?.b, 1), progress);
+  }
 }
 
 function evaluateGradient(value: unknown, time: number, target: NativeColor): NativeColor {
@@ -352,10 +362,8 @@ function evaluateGradient(value: unknown, time: number, target: NativeColor): Na
     return target;
   }
   const progress = clamp(time);
-  target.r = gradientChannel(gradient, progress, "r", false);
-  target.g = gradientChannel(gradient, progress, "g", false);
-  target.b = gradientChannel(gradient, progress, "b", false);
-  target.a = gradientChannel(gradient, progress, "a", true);
+  applyGradientKeys(gradient, progress, false, target);
+  applyGradientKeys(gradient, progress, true, target);
   return target;
 }
 
