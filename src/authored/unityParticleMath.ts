@@ -152,6 +152,8 @@ export function evaluateNativeAnimationCurve(value: unknown, time: number): numb
   const x2 = t1 - duration * inWeight;
   const y1 = v0 + outSlope * duration * outWeight;
   const y2 = v1 - inSlope * duration * inWeight;
+  // Unweighted tangents make Bezier time linear in the segment parameter.
+  if (!outWeighted && !inWeighted) return cubic(v0, y1, y2, v1, (time - t0) / duration);
   let low = 0;
   let high = 1;
   for (let iteration = 0; iteration < 18; iteration += 1) {
@@ -235,7 +237,7 @@ function nativeCurveLookup(value: unknown): NativeCurveLookup | undefined {
 function evaluateNativeAnimationCurveCached(value: unknown, time: number): number {
   const curve = record(value);
   if (!curve) return 0;
-  const lookup = nativeCurveLookup(curve);
+  const lookup = nativeCurveLookupCache.get(curve) ?? nativeCurveLookup(curve);
   const samples = lookup?.samples;
   if (!lookup || lookup.exact || !samples) return evaluateNativeAnimationCurve(curve, time);
   if (time <= lookup.start) return samples[0]!;
@@ -312,58 +314,56 @@ export function quantizeParticleColor(color: NativeColor): void {
   color.a = Math.round(clamp(color.a) * 255) / 255;
 }
 
-function applyGradientKeys(
-  gradient: NativeRecord,
-  time: number,
-  alphaTiming: boolean,
-  target: NativeColor,
-): void {
-  const count = Math.max(
-    0,
-    Math.min(8, Math.round(finite(gradient[alphaTiming ? "m_NumAlphaKeys" : "m_NumColorKeys"]))),
-  );
-  const timeKey = alphaTiming ? "atime" : "ctime";
-  let leftColor: NativeRecord | undefined;
-  let rightColor: NativeRecord | undefined;
-  let progress = 0;
-  if (count > 0) {
-    let leftTime = finite(gradient[`${timeKey}0`]) / 65535;
-    leftColor = record(gradient.key0);
-    if (!(time <= leftTime)) {
-      for (let index = 1; index < count; index += 1) {
-        const rightTime = finite(gradient[`${timeKey}${index}`]) / 65535;
-        const color = record(gradient[`key${index}`]);
-        if (time <= rightTime) {
-          rightColor = color;
-          progress = finite(gradient.m_Mode) === 1 ? 0 : (time - leftTime) / Math.max(Number.EPSILON, rightTime - leftTime);
-          break;
-        }
-        leftTime = rightTime;
-        leftColor = color;
-      }
-    }
-  }
-  if (alphaTiming) {
-    target.a = lerp(finite(leftColor?.a, 1), finite(rightColor?.a, 1), progress);
-  } else {
-    target.r = lerp(finite(leftColor?.r, 1), finite(rightColor?.r, 1), progress);
-    target.g = lerp(finite(leftColor?.g, 1), finite(rightColor?.g, 1), progress);
-    target.b = lerp(finite(leftColor?.b, 1), finite(rightColor?.b, 1), progress);
+interface GradientKeys {
+  readonly color: number[];
+  readonly alpha: number[];
+  readonly values: NativeColor[];
+  readonly fixed: boolean;
+}
+
+const gradients = new WeakMap<NativeRecord, GradientKeys>();
+const WHITE: NativeColor = { r: 1, g: 1, b: 1, a: 1 };
+
+// Unity serializes channel times separately but shares the eight color slots.
+function readGradient(gradient: NativeRecord): GradientKeys {
+  const times = (prefix: string, count: unknown) =>
+    Array.from({ length: clamp(Math.round(finite(count)), 0, 8) }, (_, i) => finite(gradient[prefix + i]) / 65535);
+  const color = times("ctime", gradient.m_NumColorKeys);
+  const alpha = times("atime", gradient.m_NumAlphaKeys);
+  const values = Array.from({ length: Math.max(color.length, alpha.length) }, (_, i) => {
+    const key = record(gradient["key" + i]);
+    return { r: finite(key?.r, 1), g: finite(key?.g, 1), b: finite(key?.b, 1), a: finite(key?.a, 1) };
+  });
+  const keys = { color, alpha, values, fixed: gradient.m_Mode === 1 };
+  gradients.set(gradient, keys);
+  return keys;
+}
+
+function applyGradientKeys(keys: GradientKeys, time: number, alpha: boolean, target: NativeColor): void {
+  const times = alpha ? keys.alpha : keys.color;
+  let index = 0;
+  while (index < times.length && time > times[index]!) index++;
+  const left = times.length ? keys.values[Math.max(0, index - 1)]! : WHITE;
+  const right = keys.values[index] ?? left;
+  const progress =
+    keys.fixed || !index || index === times.length
+      ? 0
+      : (time - times[index - 1]!) / Math.max(Number.EPSILON, times[index]! - times[index - 1]!);
+  if (alpha) target.a = lerp(left.a, right.a, progress);
+  else {
+    target.r = lerp(left.r, right.r, progress);
+    target.g = lerp(left.g, right.g, progress);
+    target.b = lerp(left.b, right.b, progress);
   }
 }
 
 function evaluateGradient(value: unknown, time: number, target: NativeColor): NativeColor {
   const gradient = record(value);
-  if (!gradient) {
-    target.r = 1;
-    target.g = 1;
-    target.b = 1;
-    target.a = 1;
-    return target;
-  }
+  if (!gradient) return Object.assign(target, WHITE);
+  const keys = gradients.get(gradient) ?? readGradient(gradient);
   const progress = clamp(time);
-  applyGradientKeys(gradient, progress, false, target);
-  applyGradientKeys(gradient, progress, true, target);
+  applyGradientKeys(keys, progress, false, target);
+  applyGradientKeys(keys, progress, true, target);
   return target;
 }
 
@@ -408,4 +408,3 @@ export function evaluateNativeMinMaxGradient(
   }
   return serializedColor(ZERO_COLOR, target);
 }
-

@@ -83,22 +83,7 @@ export function advanceNativeParticleMotion(
     vx = curve(velocity.x);
     vy = curve(velocity.y);
     vz = curve(velocity.z);
-    if (source.zeroOrbit) {
-      const relativeX = state.x - 0,
-        relativeY = state.y - 0,
-        relativeZ = state.z - 0;
-      vx += 0 * relativeZ - 0 * relativeY;
-      vy += 0 * relativeX - 0 * relativeZ;
-      vz += 0 * relativeY - 0 * relativeX;
-      if (
-        Math.max(Math.abs(relativeX), Math.abs(relativeY), Math.abs(relativeZ)) > Number.EPSILON ||
-        Math.hypot(relativeX, relativeY, relativeZ) > Number.EPSILON
-      ) {
-        vx += Math.sign(relativeX) * 0;
-        vy += Math.sign(relativeY) * 0;
-        vz += Math.sign(relativeZ) * 0;
-      }
-    } else {
+    if (!source.zeroOrbit) {
       const relativeX = state.x - curve(velocity.orbitalOffsetX);
       const relativeY = state.y - curve(velocity.orbitalOffsetY);
       const relativeZ = state.z - curve(velocity.orbitalOffsetZ);
@@ -148,12 +133,14 @@ export function advanceNativeParticleMotion(
       }
     }
     const drag = Math.max(0, curve(limiter.drag));
-    const speed = Math.hypot(vx, vy, vz);
-    const dragBySpeed = limiter.multiplyDragByParticleVelocity === true ? speed * speed : 1;
-    const dragFactor = speed > 0 ? Math.max(0, speed - drag * dragBySpeed * delta) / speed : 0;
-    vx *= dragFactor;
-    vy *= dragFactor;
-    vz *= dragFactor;
+    if (drag > 0) {
+      const speed = Math.hypot(vx, vy, vz);
+      const dragBySpeed = limiter.multiplyDragByParticleVelocity === true ? speed * speed : 1;
+      const dragFactor = speed > 0 ? Math.max(0, speed - drag * dragBySpeed * delta) / speed : 0;
+      vx *= dragFactor;
+      vy *= dragFactor;
+      vz *= dragFactor;
+    }
     state.velocityX = vx - addedX;
     state.velocityY = vy - addedY;
     state.velocityZ = vz - addedZ;
@@ -232,8 +219,7 @@ export class NativeParticleMotionClock {
 
   endFrame(maximumAnimatedLifetime = 0): void {
     const expireBefore = this.frontier - Math.max(this.maximumLifetime, maximumAnimatedLifetime);
-    while (this.head < this.frames.length && this.frames[this.head]!.to < expireBefore)
-      this.head++;
+    while (this.head < this.frames.length && this.frames[this.head]!.to < expireBefore) this.head++;
     if (this.head > 64 && this.head * 2 > this.frames.length) {
       this.frames.splice(0, this.head);
       this.head = 0;
