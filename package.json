@@ -21,6 +21,14 @@
       "import": "./dist/index.js"
     },
     "./package.json": "./package.json",
+    "./background": {
+      "types": "./dist/presentation/LightweightBackground.d.ts",
+      "import": "./dist/background.js"
+    },
+    "./gekisou-hud": {
+      "types": "./dist/gekisou-hud.d.ts",
+      "import": "./dist/gekisou-hud.js"
+    },
     "./authored": {
       "types": "./dist/authored.d.ts",
       "import": "./dist/authored.js"

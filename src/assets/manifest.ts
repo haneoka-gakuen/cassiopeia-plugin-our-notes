@@ -165,6 +165,8 @@ export interface Effect001PrefabAssetRef {
   sprites: ReadonlyArray<Effect001SpriteAssetRef>;
 }
 
+export const OUR_NOTES_LANE_PALETTE = { laneLine: "#7283aa", outsideLine: "#eefcff" } as const;
+
 export interface OurNotesPalette {
   lane: string;
   laneLine: string;
@@ -2843,8 +2845,7 @@ const buildOurNotesSkinManifest = (runtimeMedia: OurNotesRuntimeMediaManifest): 
     noteSounds: noteSoundManifest(noteSeGroup),
     palette: {
       lane: "#07162c",
-      laneLine: "#7283aa",
-      outsideLine: "#eefcff",
+      ...OUR_NOTES_LANE_PALETTE,
       judgementLine: "#d864ff",
       tap: "#78b5ff",
       flick: "#ff7298",
